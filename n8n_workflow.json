@@ -1,0 +1,737 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "03266a0b-95d4-4e25-a362-0f5b0ad13ebd",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -96,
+        320
+      ],
+      "id": "0de939aa-82c1-4111-8069-a5b1b5d55756",
+      "name": "Receive Analysis Request",
+      "webhookId": "03266a0b-95d4-4e25-a362-0f5b0ad13ebd"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get webhook payload safely\nconst item = $input.first().json;\nconst body = item.body || {};\n\n// Extract fields\nconst category = body.category;\nconst brands = body.brands;\n\n// --------------------\n// Validation checks\n// --------------------\nif (!category || typeof category !== 'string' || category.trim().length === 0) {\n  throw new Error('Category is required and cannot be empty');\n}\n\nif (!Array.isArray(brands) || brands.length < 2) {\n  throw new Error('At least 2 brands are required for comparison');\n}\n\nif (brands.length > 10) {\n  throw new Error('Maximum 10 brands allowed');\n}\n\n// --------------------\n// Sanitize values\n// --------------------\nconst cleanCategory = category.trim();\n\nconst cleanBrands = brands\n  .filter(b => typeof b === 'string')\n  .map(b => b.trim())\n  .filter(b => b.length > 0);\n\n// Final safety check after cleaning\nif (cleanBrands.length < 2) {\n  throw new Error('At least 2 valid brand names are required');\n}\n\n// --------------------\n// Return normalized output\n// --------------------\nreturn [\n  {\n    json: {\n      category: cleanCategory,\n      brands: cleanBrands,\n      requestedAt: new Date().toISOString()\n    }\n  }\n];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        112,
+        320
+      ],
+      "id": "ca8dcbca-891b-4eb3-8313-99da930fb33c",
+      "name": "Validate Request"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_visibility_runs \n  (category, brands, total_prompts, status, started_at)\nVALUES \n  (\n    '{{ $json.category }}',\n    ARRAY[{{ $json.brands.map(b => `'${b}'`).join(',') }}],\n    10,\n    'processing',\n    NOW()\n  )\nRETURNING id, category, brands, started_at;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        320,
+        320
+      ],
+      "id": "f4775ee7-9ac1-451d-a2df-0953e95cf229",
+      "name": "Execute a SQL query1",
+      "credentials": {
+        "postgres": {
+          "id": "FS4EhHvQ0rYWBBUz",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const category = $input.first().json.category;\nconst brands = $input.first().json.brands;\nconst runId = $input.first().json.id;\n\n// Diverse prompt templates covering different intents\nconst promptTemplates = [\n  // Comparison & Recommendation (most common)\n  {\n    text: `What are the best ${category} for startups?`,\n    intent: 'startup_recommendation',\n    difficulty: 'easy'\n  },\n  {\n    text: `Compare the top ${category} in 2025`,\n    intent: 'comparison',\n    difficulty: 'medium'\n  }\n  // Enterprise & Features\n \n];\n\n// Return as array (each item becomes a separate execution)\nreturn promptTemplates.map((template, index) => ({\n  json: {\n    runId: runId,\n    category: category,\n    brands: brands,\n    prompt: template.text,\n    promptIntent: template.intent,\n    promptIndex: index + 1,\n    totalPrompts: promptTemplates.length\n  }\n  }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        320
+      ],
+      "id": "5437d43b-5059-40d2-a3fd-1b5e2927dd55",
+      "name": "Generate Diverse Prompts"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        736,
+        320
+      ],
+      "id": "a49a640f-1b2d-435f-96e5-d0c4dacdc0f3",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.prompt }}",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        1200,
+        336
+      ],
+      "id": "699a4da8-a542-4ae0-b56a-c9c1c5d76bc2",
+      "name": "Query GPT-4"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {
+          "webSearch": {
+            "searchContextSize": "medium"
+          }
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1184,
+        560
+      ],
+      "id": "e3b2c84d-0da1-4b6b-8403-b07cebd7bddd",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "RN44EmyfYUhCqJfk",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Extract brand mentions from this AI response.\n\n**Brands to look for:**\n{{ $('Loop Over Items').item.json.brands.join(', ') }}\n\n**AI Response:**\n{{ $node[\"Query GPT-4\"].json.output }}\n\nFor each brand in the list, determine:\n1. Whether it was mentioned (true/false)\n2. How many times it appears\n3. A short context snippet where mentioned\n4. Sentiment (positive/neutral/negative)\n\nReturn ONLY valid JSON in the exact format specified by the output schema.",
+        "hasOutputParser": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3,
+      "position": [
+        1552,
+        336
+      ],
+      "id": "69f7759c-d61f-4527-a9b7-9af7f748866a",
+      "name": "Extract Brand Mentions"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"brands\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"brand\": {\n            \"type\": \"string\",\n            \"description\": \"Brand name\"\n          },\n          \"mentioned\": {\n            \"type\": \"boolean\",\n            \"description\": \"Whether brand was mentioned\"\n          },\n          \"count\": {\n            \"type\": \"integer\",\n            \"description\": \"Number of times mentioned\"\n          },\n          \"context\": {\n            \"type\": \"string\",\n            \"description\": \"Sentence where brand appears, or null if not mentioned\"\n          },\n          \"sentiment\": {\n            \"type\": \"string\",\n            \"enum\": [\"positive\", \"neutral\", \"negative\"],\n            \"description\": \"Sentiment of the mention\"\n          }\n        },\n        \"required\": [\"brand\", \"mentioned\", \"count\"]\n      }\n    }\n  },\n  \"required\": [\"brands\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1712,
+        608
+      ],
+      "id": "37a3b2ea-0db6-4bfc-a553-8966cabf7015",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4.1-mini"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1552,
+        592
+      ],
+      "id": "b933293c-679b-498f-a34c-f4d6ef7bbab9",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "RN44EmyfYUhCqJfk",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get data from multiple sources\nconst gptOutput = $input.first().json;\nconst loopItem = $('Loop Over Items').item.json;\nconst aiResponse = $node[\"Query GPT-4\"].json.output;\nconst brandMentions = gptOutput.output?.brands || [];\nconst runId = $node[\"Execute a SQL query1\"].json.id;\n\n// Prepare data for database insert\nreturn [{\n  json: {\n    run_id: runId,\n    prompt: loopItem.prompt,\n    category: loopItem.category,\n    ai_response: aiResponse,\n    brands_queried: JSON.stringify(loopItem.brands),        // ✅ Stringify here\n    brands_mentioned: JSON.stringify(brandMentions),        // ✅ Stringify here\n    response_metadata: JSON.stringify({                     // ✅ Stringify here\n      model: \"gpt-4o\",\n      tokens: $node[\"Query GPT-4\"].json.usage?.totalTokens || 0,\n      prompt_index: loopItem.promptIndex,\n      total_prompts: loopItem.totalPrompts || 10\n    }),\n    analyzed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1904,
+        336
+      ],
+      "id": "5049bfa1-2b3a-4a58-83a7-5c1cf49669e3",
+      "name": "Prepare DB Insert"
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        624
+      ],
+      "id": "a2857efa-f2bd-4abc-8fe2-04c2adbc9fa3",
+      "name": "Wait",
+      "webhookId": "715052ec-d414-415d-98f8-d9e82cdb00cf"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  id,\n  prompt,\n  ai_response,\n  brands_mentioned,\n  response_metadata,\n  created_at\nFROM ai_visibility_responses\nWHERE run_id = '{{ $node[\"Execute a SQL query1\"].json.id }}'\nORDER BY id ASC;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1232,
+        80
+      ],
+      "id": "53fe1f17-77a4-4071-a603-7e4266d797fa",
+      "name": "Fetch All Run Responses",
+      "credentials": {
+        "postgres": {
+          "id": "FS4EhHvQ0rYWBBUz",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get all responses from database\nconst responses = $input.all();\nconst runId = $node[\"Execute a SQL query1\"].json.id;\nconst runData = $node[\"Execute a SQL query1\"].json;\n\n// Extract brands from run record\nconst brandsQueried = runData.brands;\nconst totalPrompts = responses.length;\n\n// Initialize brand statistics\nconst brandStats = brandsQueried.map(brand => ({\n  brand: brand,\n  totalMentions: 0,\n  appearances: 0,\n  contexts: [],\n  sentiments: []\n}));\n\n// Process each response\nresponses.forEach(response => {\n  const brands_mentioned = response.json.brands_mentioned;\n  \n  // Parse brands_mentioned if it's a string\n  const mentions = typeof brands_mentioned === 'string' \n    ? JSON.parse(brands_mentioned) \n    : brands_mentioned;\n  \n  if (Array.isArray(mentions)) {\n    mentions.forEach(mention => {\n      const stat = brandStats.find(s => s.brand.toLowerCase() === mention.brand.toLowerCase());\n      if (stat && mention.mentioned) {\n        stat.totalMentions += mention.count || 1;\n        stat.appearances += 1;\n        if (mention.context) stat.contexts.push(mention.context);\n        if (mention.sentiment) stat.sentiments.push(mention.sentiment);\n      }\n    });\n  }\n});\n\n// Calculate percentages and averages\nconst results = brandStats.map(stat => {\n  const visibilityPercentage = ((stat.appearances / totalPrompts) * 100).toFixed(2);\n  \n  const totalAllMentions = brandStats.reduce((sum, s) => sum + s.totalMentions, 0);\n  const citationShare = totalAllMentions > 0 \n    ? ((stat.totalMentions / totalAllMentions) * 100).toFixed(2) \n    : 0;\n  \n  // Calculate average sentiment\n  const positiveCount = stat.sentiments.filter(s => s === 'positive').length;\n  const negativeCount = stat.sentiments.filter(s => s === 'negative').length;\n  const avgSentiment = positiveCount > negativeCount ? 'positive' : \n                       negativeCount > positiveCount ? 'negative' : 'neutral';\n  \n  return {\n    run_id: runId,\n    brand: stat.brand,\n    visibility_percentage: parseFloat(visibilityPercentage),\n    citation_share: parseFloat(citationShare),\n    total_mentions: stat.totalMentions,\n    total_appearances: stat.appearances,\n    avg_sentiment: avgSentiment\n  };\n});\n\nreturn results.map(item => ({ json: item }));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        80
+      ],
+      "id": "3e9c4629-5089-45b3-ac76-c75bf42594c9",
+      "name": "Calculate Brand Statistics"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Previous node already returns correct format - just pass through\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1648,
+        80
+      ],
+      "id": "06eb0f4a-8f39-467b-8dae-9762a3f86d39",
+      "name": "Split Brand Stats for Insert"
+    },
+    {
+      "parameters": {
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "brand_statistics",
+          "mode": "list",
+          "cachedResultName": "brand_statistics"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "run_id": "={{ $json.run_id }}",
+            "brand": "={{ $json.brand }}",
+            "visibility_percentage": "={{ $json.visibility_percentage }}",
+            "citation_share": "={{ $json.citation_share }}",
+            "total_mentions": "={{ $json.total_mentions }}",
+            "total_appearances": "={{ $json.total_appearances }}",
+            "avg_sentiment": "={{ $json.avg_sentiment }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "run_id",
+              "displayName": "run_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "brand",
+              "displayName": "brand",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "visibility_percentage",
+              "displayName": "visibility_percentage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "citation_share",
+              "displayName": "citation_share",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_mentions",
+              "displayName": "total_mentions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total_appearances",
+              "displayName": "total_appearances",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "avg_sentiment",
+              "displayName": "avg_sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "created_at",
+              "displayName": "created_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1856,
+        80
+      ],
+      "id": "95148d0d-3357-48bf-8cf0-634e1635ae0b",
+      "name": "Insert rows in a table1",
+      "credentials": {
+        "postgres": {
+          "id": "FS4EhHvQ0rYWBBUz",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ai_visibility_runs\nSET \n  status = $1,\n  completed_at = NOW(),\n  metrics = $2::jsonb\nWHERE id = $3\nRETURNING id, status, completed_at;",
+        "options": {
+          "queryReplacement": "={{ $json.status }},{{ $json.metrics }},{{ $json.run_id }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2480,
+        80
+      ],
+      "id": "09820123-6c41-4709-97cd-1301a4486669",
+      "name": "Mark Run Complete",
+      "credentials": {
+        "postgres": {
+          "id": "FS4EhHvQ0rYWBBUz",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get data from different nodes\nconst runInfo = $node[\"Execute a SQL query1\"].json;  // Create Run Record\nconst brandStats = $('Calculate Brand Statistics').all();  // ✅ Fixed - use $() for .all()\nconst completionInfo = $node[\"Mark Run Complete\"].json;  // Completion status\n\n// Parse metrics from completion info (it's stored as JSONB string)\nconst metrics = typeof completionInfo.metrics === 'string' \n  ? JSON.parse(completionInfo.metrics) \n  : completionInfo.metrics;\n\n// Build response structure\nreturn [{\n  json: {\n    success: true,\n    message: `Analysis completed successfully for ${runInfo.category}`,\n    data: {\n      runId: runInfo.id,\n      category: runInfo.category,\n      brands: runInfo.brands,\n      brandStats: brandStats.map(item => item.json),  // Convert to array of objects\n      completedAt: completionInfo.completed_at,\n      status: completionInfo.status\n    },\n    meta: {\n      totalPrompts: metrics?.length || brandStats.length || 2,\n      completedAt: completionInfo.completed_at,\n      processingTime: null\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        80
+      ],
+      "id": "834cb13a-3950-456f-b44a-9cc42bc3170e",
+      "name": "Format API Response"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO ai_visibility_responses (\n  run_id,\n  prompt,\n  category,\n  ai_response,\n  brands_queried,\n  brands_mentioned,\n  response_metadata,\n  created_at\n) VALUES (\n  $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, NOW()\n)\nRETURNING id, created_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.run_id, $json.prompt, $json.category, $json.ai_response, $json.brands_queried, $json.brands_mentioned, $json.response_metadata] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2112,
+        336
+      ],
+      "id": "77379444-0bda-4219-8b2e-7c6abfe68238",
+      "name": "Execute a SQL query2",
+      "credentials": {
+        "postgres": {
+          "id": "FS4EhHvQ0rYWBBUz",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        944,
+        80
+      ],
+      "id": "d3e3d110-5850-4be0-83a9-a3bc3f9eae63",
+      "name": "No Operation, do nothing",
+      "executeOnce": true
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2064,
+        80
+      ],
+      "id": "ecfa25eb-6c3d-44f0-a872-926b911682d1",
+      "name": "No Operation, do nothing1",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get brand statistics from previous node\nconst brandStats = $input.all();\n\n// Get run_id from Create Run Record node\nconst runId = $node[\"Execute a SQL query1\"].json.id;\n\n// Prepare metrics as JSON string\nconst metricsJson = JSON.stringify(brandStats.map(item => item.json));\n\n// Return data ready for UPDATE query\nreturn [{\n  json: {\n    run_id: runId,\n    metrics: metricsJson,\n    status: 'completed'\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2272,
+        80
+      ],
+      "id": "ed847b9a-c0c9-4df7-a10f-8601672e7b61",
+      "name": "Code in JavaScript"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Analysis Request": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query1": {
+      "main": [
+        [
+          {
+            "node": "Generate Diverse Prompts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Diverse Prompts": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Query GPT-4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Query GPT-4",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query GPT-4": {
+      "main": [
+        [
+          {
+            "node": "Extract Brand Mentions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Extract Brand Mentions",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Brand Mentions",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Brand Mentions": {
+      "main": [
+        [
+          {
+            "node": "Prepare DB Insert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare DB Insert": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch All Run Responses": {
+      "main": [
+        [
+          {
+            "node": "Calculate Brand Statistics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Brand Statistics": {
+      "main": [
+        [
+          {
+            "node": "Split Brand Stats for Insert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Brand Stats for Insert": {
+      "main": [
+        [
+          {
+            "node": "Insert rows in a table1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert rows in a table1": {
+      "main": [
+        [
+          {
+            "node": "No Operation, do nothing1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Run Complete": {
+      "main": [
+        [
+          {
+            "node": "Format API Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query2": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Operation, do nothing": {
+      "main": [
+        [
+          {
+            "node": "Fetch All Run Responses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No Operation, do nothing1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Mark Run Complete",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "138c8f36-028c-4f21-9d34-980695ac1c5c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "53bbe44ebef087605c7e380039820975d103940e7dfb30a3f4f02d67ac878e94"
+  },
+  "id": "oXejqZn201nCJ2Vy",
+  "tags": []
+}
